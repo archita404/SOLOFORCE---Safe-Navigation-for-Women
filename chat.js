@@ -3,13 +3,12 @@
    File: netlify/functions/chat.js
 
    This runs on Netlify's servers (not the user's browser),
-   so the API key is kept secret and CORS is handled safely.
+   so the API key is kept secret.
 
    Setup:
    1. Deploy to Netlify
    2. Go to Site Settings → Environment Variables
-   3. Add: ANTHROPIC_API_KEY = sk-ant-your-key-here
-   4. That's it — the AI chat will work automatically.
+   3. Add: ANTHROPIC_API_KEY = your key
 ════════════════════════════════════════════════════════════ */
 
 exports.handler = async (event) => {
@@ -18,9 +17,9 @@ exports.handler = async (event) => {
     return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
   }
 
-  // CORS headers — allow your Netlify domain
+  // CORS headers — only the SoloForce site
   const headers = {
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': 'https://soloforce-safe-navigation-for-women.netlify.app',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Content-Type': 'application/json',
   };
@@ -31,6 +30,16 @@ exports.handler = async (event) => {
     // Validate
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return { statusCode: 400, headers, body: JSON.stringify({ error: 'No messages provided' }) };
+    }
+
+    // Limit message type and size
+    const valid = messages.slice(-10).every(m =>
+      ['user', 'assistant'].includes(m?.role) &&
+      typeof m.content === 'string' &&
+      m.content.length <= 4000
+    );
+    if (!valid) {
+      return { statusCode: 400, headers, body: JSON.stringify({ error: 'Invalid message' }) };
     }
 
     // API key from Netlify environment variable (never exposed to browser)
@@ -54,7 +63,7 @@ Current app context:
 Guidelines:
 - Be warm, concise, and non-alarmist
 - Give practical, actionable advice
-- Always mention relevant emergency numbers (1091 Women Helpline, 100 Police, 102 Ambulance) when relevant
+- Always mention relevant emergency numbers (112 National Emergency, 1091 Women Helpline, 100 Police, 102 Ambulance) when relevant
 - Reference SoloForce app features (Safe Walk Timer, SOS button, green routes) when applicable
 - Use light formatting (bullet points, bold for key info) but keep responses focused
 - Never make the user feel judged or paranoid — validate their concerns
@@ -73,7 +82,7 @@ Guidelines:
         model: 'claude-haiku-4-5-20251001', // Fast + cheap for chat
         max_tokens: 400,
         system: systemPrompt,
-        messages: messages.slice(-10), // Keep last 10 turns for context window efficiency
+        messages: messages.slice(-10), // Keep last 10 turns
       }),
     });
 
@@ -97,7 +106,7 @@ Guidelines:
     return {
       statusCode: 500,
       headers,
-      body: JSON.stringify({ error: 'Internal error', message: err.message }),
+      body: JSON.stringify({ error: 'Internal error' }),
     };
   }
 };
