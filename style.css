@@ -352,10 +352,12 @@ select.s-inp { padding-left:10px }
 .rc-score.danger { color:var(--danger); background:var(--danger-bg) }
 .rc-meta { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:6px }
 .rc-mi { font-size:.7rem; color:var(--text3) }
+.rc-data { color:var(--text3); font-size:.62rem; line-height:1.35; margin-top:4px }
 .rc-tags { display:flex; gap:4px; flex-wrap:wrap }
 .rc-tag { font-size:.63rem; padding:2px 7px; border-radius:99px; background:rgba(124,58,237,.08); color:var(--purple-l); border:1px solid var(--border) }
 .rc-footer { display:flex; align-items:center; justify-content:space-between; margin-top:7px; padding-top:7px; border-top:1px solid var(--border) }
 .rc-detail { font-size:.7rem; color:var(--purple-l); background:none; border:none; text-decoration:underline; padding:0 }
+.rm-data-note { color:var(--text3); font-size:.7rem; line-height:1.4; margin-top:10px }
 .best-badge { font-size:.62rem; background:linear-gradient(90deg,var(--safe),#16a34a); color:#fff; border-radius:99px; padding:2px 7px; font-weight:600 }
 
 /* Safety Meters */
