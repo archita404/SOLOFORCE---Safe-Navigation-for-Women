@@ -1,10 +1,6 @@
 # SoloForce — Safe Navigation Platform for Women
 > "One Woman. Infinite Power." — Elite Her Hackathon
 
-🔗 **Live app:** 
-https://6b1f71c3f2154632a400a36b--soloforce-safe-navigation-for-women.netlify.app/
----
-
 ## 📁 Project Structure
 
 ```
