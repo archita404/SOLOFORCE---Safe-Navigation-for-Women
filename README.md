@@ -96,3 +96,46 @@ Add a new locale object to `TRANSLATIONS` in `app.js`, matching the keys used in
 
 ---
 
+## Fresh safety data and provider contract
+
+`safety-data.js` defines the provider-independent record contract used by route scoring:
+
+```text
+{ id, lat, lng, category, severity, observedAt, source,
+  verificationStatus, confidence, metadata }
+```
+
+The built-in adapters are `adaptKolkataDemo` (explicitly marked `demo`) and
+`adaptFirestoreReports` (marked `unverified` with conservative confidence). A
+future city/provider should return the same normalized fields and can be
+registered with `createProviderRegistry().register(name, { load })`; the scorer
+does not depend on the provider implementation.
+
+For each route sample point, a report contributes a penalty only within 0.2 km:
+
+```text
+penalty = min(5, 8 × severity × freshness × verification × confidence
+                 × (1 − distance / 0.2 km))
+route penalty = min(18, sum(unique report penalties))
+```
+
+Severity weights are low `0.35`, medium `0.65`, and high `1`. Freshness declines
+linearly to zero over 7 days; records older than 30 days make live data stale.
+Verified reports use verification `1.0`, and unverified community reports use
+`0.35`. Demo records have no invented timestamp and therefore do not enter the
+fresh-report penalty; their normalized category, severity, and legacy radius
+preserve the existing Kolkata baseline contribution.
+Future timestamps are invalid and receive no freshness credit. Successfully
+loaded demo data is labeled `Kolkata demo data · non-live`; `fallback` is used
+only when loading the demo source fails.
+Reports are deduplicated by category, rounded coordinates, and severity before
+scoring. If Firestore or another provider fails, route calculation continues
+with local reports, the explicit Kolkata demo fallback, or no report penalty.
+
+The UI labels demo, stale, live, and no-live-data states separately. Community
+reports never expose reporter identity to route scoring and unverified reports
+are not presented as confirmed incidents. This repository contains no Firestore
+rules file; existing deployed rules were not changed or weakened by this issue.
+
+---
+

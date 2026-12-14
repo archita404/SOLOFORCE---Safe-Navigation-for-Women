@@ -132,10 +132,22 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderEmergencyContacts();
 
   // Real-time Firestore sync listener for community reports
-  dbListenReports(reports => {
+  dbListenReports((reports, providerStatus = 'available') => {
     communityReports = reports;
+    if (safetyData) safetyData.safetyRecords = [
+      ...SoloForceSafetyData.adaptKolkataDemo(safetyData),
+      ...SoloForceSafetyData.adaptFirestoreReports(communityReports)
+    ];
+    const demoProvenance = safetyData.dataStatus?.demoProvenance || 'loaded';
+    safetyData.dataStatus = SoloForceSafetyData.summarize(safetyData.safetyRecords);
+    safetyData.dataStatus.providerStatus = providerStatus;
+    safetyData.dataStatus.demoProvenance = demoProvenance;
     renderCommunityReportsFeed();
     renderReportMarkers();
+    if (currentRouteData) {
+      currentRouteData = currentRouteData.map((route, index) => ({ ...route, ...calculateRouteSafety(route.coords, index) }));
+      updateSidebarLive(currentRouteData);
+    }
     if (isHeatmapActive) renderHeatmap();
   });
 
@@ -268,12 +280,18 @@ function initMap() {
 }
 
 async function loadData() {
+  let demoLoadFailed = false;
   try {
     const res = await fetch('data.json');
     safetyData = await res.json();
   } catch {
     safetyData = getFallbackData();
+    demoLoadFailed = true;
   }
+  safetyData.safetyRecords = SoloForceSafetyData.adaptKolkataDemo(safetyData);
+  safetyData.dataStatus = SoloForceSafetyData.summarize(safetyData.safetyRecords);
+  safetyData.dataStatus.providerStatus = demoLoadFailed ? 'unavailable' : 'available';
+  safetyData.dataStatus.demoProvenance = demoLoadFailed ? 'fallback' : 'loaded';
   // The crime/lighting/route data in data.json is curated DEMO data for
   // one city (Kolkata, by default). It would be misleading to overlay
   // those zones on a map centered somewhere else, so we only show them
@@ -495,6 +513,7 @@ function updateSidebarLive(variants) {
     card.innerHTML = `
       <div class="rc-top"><div class="rc-name">${v.name}</div><div class="rc-score ${cls}">${v.score}</div></div>
       <div class="rc-meta"><span class="rc-mi">📏 ${v.dist}</span><span class="rc-mi">⏱ ${v.dur}</span><span class="rc-mi">💡 ${v.lighting}</span><span class="rc-mi">👥 ${v.crowd}</span></div>
+      <div class="rc-data" aria-label="Safety data status">${routeDataLabel(v)}</div>
       <div class="rc-footer">${i === 0 ? '<span class="best-badge">✓ Recommended</span>' : '<span></span>'}
         <button class="rc-detail" onclick="event.stopPropagation();openLiveModal('${v.id}')">Details →</button></div>`;
     card.addEventListener('click', () => {
@@ -574,6 +593,7 @@ function renderRouteCards() {
     card.innerHTML = `
       <div class="rc-top"><div class="rc-name">${r.name}</div><div class="rc-score ${cls}">${r.safetyScore}</div></div>
       <div class="rc-meta"><span class="rc-mi">📏 ${r.distance}</span><span class="rc-mi">⏱ ${r.duration}</span><span class="rc-mi">💡 ${r.lighting}</span><span class="rc-mi">👥 ${r.crowdDensity}</span></div>
+      <div class="rc-data" aria-label="Safety data status">${safetyData.dataStatus?.demoProvenance === 'fallback' ? 'Fallback demo data' : 'Kolkata demo data'} · non-live</div>
       <div class="rc-tags">${r.highlights.slice(0, 2).map(h => `<span class="rc-tag">${h}</span>`).join('')}</div>
       <div class="rc-footer"><button class="rc-detail" onclick="event.stopPropagation();openDemoModal('${r.id}')">Details →</button>${i === 0 ? '<span class="best-badge">✓ Recommended</span>' : ''}</div>`;
     card.addEventListener('click', e => { if (!e.target.classList.contains('rc-detail')) selectDemoRoute(r.id); });
@@ -1644,17 +1664,17 @@ function dbListenReports(callback) {
           snapshot.forEach(doc => {
             reports.push({ id: doc.id, ...doc.data() });
           });
-          callback(reports);
+          callback(reports, 'available');
         }, error => {
           console.error("Firestore listen failed, using local storage:", error);
-          callback(JSON.parse(localStorage.getItem('sf_reports') || '[]'));
+          callback(JSON.parse(localStorage.getItem('sf_reports') || '[]'), 'unavailable');
         });
     } catch (e) {
       console.error("Firestore sync setup failed:", e);
-      callback(JSON.parse(localStorage.getItem('sf_reports') || '[]'));
+      callback(JSON.parse(localStorage.getItem('sf_reports') || '[]'), 'unavailable');
     }
   } else {
-    callback(JSON.parse(localStorage.getItem('sf_reports') || '[]'));
+    callback(JSON.parse(localStorage.getItem('sf_reports') || '[]'), 'unavailable');
   }
 }
 
@@ -1735,9 +1755,9 @@ function calculateRouteSafety(waypoints, i) {
 
   let score = 75;
   let safeClose = 0;
-  let crimeClose = 0;
-  let lightingClose = 0;
-  let reportsClose = 0;
+  const baseline = SoloForceSafetyData.scoreBaseline(safetyData?.safetyRecords || [], waypoints, haversine);
+  let crimeClose = baseline.crimeClose;
+  let lightingClose = baseline.lightingClose;
 
   const step = Math.max(1, Math.floor(waypoints.length / 10));
   for (let j = 0; j < waypoints.length; j += step) {
@@ -1752,50 +1772,19 @@ function calculateRouteSafety(waypoints, i) {
       if (minSafe < 0.3) safeClose++;
     }
 
-    if (safetyData && safetyData.crimeZones) {
-      let minCrime = Infinity;
-      let crimeSeverity = 'medium';
-      safetyData.crimeZones.forEach(cz => {
-        const d = haversine(pt[0], pt[1], cz.lat, cz.lng);
-        if (d < minCrime) {
-          minCrime = d;
-          crimeSeverity = cz.severity;
-        }
-      });
-      if (minCrime < 0.25) {
-        crimeClose += (crimeSeverity === 'high' ? 1.5 : 1.0);
-      }
-    }
-
-    if (safetyData && safetyData.lightingZones) {
-      let minLight = Infinity;
-      safetyData.lightingZones.forEach(lz => {
-        const d = haversine(pt[0], pt[1], lz.lat, lz.lng);
-        if (d < minLight) minLight = d;
-      });
-      if (minLight < 0.2) lightingClose++;
-    }
-
-    let minReport = Infinity;
-    let reportSeverity = 'medium';
-    communityReports.forEach(r => {
-      if (r.lat && r.lng) {
-        const d = haversine(pt[0], pt[1], r.lat, r.lng);
-        if (d < minReport) {
-          minReport = d;
-          reportSeverity = r.severity;
-        }
-      }
-    });
-    if (minReport < 0.2) {
-      reportsClose += (reportSeverity === 'high' ? 1.5 : 1.0);
-    }
   }
 
   score += Math.min(20, safeClose * 3.5);
   score -= Math.min(30, crimeClose * 8);
   score -= Math.min(20, lightingClose * 6);
-  score -= Math.min(25, reportsClose * 7);
+  const normalizedRecords = safetyData?.safetyRecords || [];
+  const reportWeight = SoloForceSafetyData.scoreReports(waypoints, normalizedRecords, Date.now(), {
+    distanceFn: haversine,
+    proximityKm: 0.2,
+    maxImpactPerReport: 5,
+    maxTotalImpact: 18
+  });
+  score -= reportWeight.penalty;
 
   const currentHour = new Date().getHours();
   let nightPenalty = 0;
@@ -1809,23 +1798,36 @@ function calculateRouteSafety(waypoints, i) {
 
   score = Math.max(10, Math.min(98, Math.round(score)));
 
-  if (i === 1) score = Math.max(10, Math.round(score * 0.85));
-  if (i === 2) score = Math.max(10, Math.round(score * 0.55));
+  score = SoloForceSafetyData.applyRouteVariantModifier(score, i);
 
   const lighting = lightingClose > 1 ? 'Poor' : (safeClose > 1 && lightingClose === 0 ? 'Good' : 'Moderate');
   const crowd = (isNightMode || currentHour >= 22 || currentHour <= 4) ? 'Low' : (safeClose > 2 ? 'High' : 'Medium');
-  const crime = (crimeClose > 1.5 || reportsClose > 1.5) ? 'High' : ((crimeClose > 0.5 || reportsClose > 0.5) ? 'Medium' : 'Low');
+  const crime = (crimeClose > 1.5 || reportWeight.penalty >= 8) ? 'High' : ((crimeClose > 0.5 || reportWeight.penalty > 0) ? 'Medium' : 'Low');
   const color = score >= 70 ? '#22c55e' : score >= 45 ? '#f59e0b' : '#ef4444';
 
   const highlights = [];
   if (safeClose > 1) highlights.push("Passes near multiple secure zones");
   if (lightingClose === 0) highlights.push("Good street illumination");
   else highlights.push("Some under-lit stretches");
-  if (crimeClose > 0 || reportsClose > 0) highlights.push("Passes near flagged incident reports");
+  if (crimeClose > 0 || reportWeight.penalty > 0) highlights.push(reportWeight.factors[0]?.record.verificationStatus === 'unverified' ? "Nearby unverified community report (conservative weight)" : "Passes near verified safety incident");
   else highlights.push("Avoids active crime hotspots");
   if (nightPenalty > 15) highlights.push("Avoid after hours (low public activity)");
 
-  return { score, lighting, crowd, crime, color, highlights };
+  return {
+    score, lighting, crowd, crime, color, highlights,
+    safetyFactors: reportWeight.factors.map(f => ({ category: f.record.category, severity: f.record.severity, source: f.record.source, verificationStatus: f.record.verificationStatus, ageMs: Number.isFinite(f.ageMs) ? f.ageMs : null })),
+    dataStatus: safetyData?.dataStatus || { status: 'no-data', liveCount: 0 }
+  };
+}
+
+function routeDataLabel(route) {
+  const status = route.dataStatus || safetyData?.dataStatus || { status: 'no-data' };
+  const age = route.safetyFactors?.[0]?.ageMs;
+  const ageLabel = age == null ? 'No recent reports' : age < 3600000 ? 'Report <1h old' : `Report ${Math.round(age / 86400000)}d old`;
+  const source = route.safetyFactors?.[0]?.source || (status.status === 'demo-fallback' ? (status.demoProvenance === 'fallback' ? 'Kolkata demo fallback' : 'Kolkata demo data') : 'No nearby safety reports');
+  const confidence = route.safetyFactors?.[0]?.verificationStatus === 'verified' ? 'Verified' : route.safetyFactors?.length ? 'Unverified · conservative' : 'Baseline data';
+  const provider = status.providerStatus === 'unavailable' ? 'Provider unavailable · ' : '';
+  return `${provider}${status.status === 'live' ? 'Live community data' : status.status === 'stale' ? 'Stale live data' : status.status === 'demo-fallback' ? 'Demo fallback' : 'No live data'} · ${source} · ${ageLabel} · ${confidence}`;
 }
 
 function toggleLiveTracking() {
